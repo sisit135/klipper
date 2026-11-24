@@ -13,6 +13,7 @@
 #include "command.h" // DECL_CONSTANT_STR
 #include "internal.h" // GPIO
 #include "sched.h" // DECL_INIT
+#include "usb_ram_boot.h" // usb_ram_bus_reset
 
 #if CONFIG_STM32_USB_PB14_PB15
   #define IS_OTG_HS 1
@@ -424,6 +425,15 @@ void
 OTG_FS_IRQHandler(void)
 {
     uint32_t sts = OTG->GINTSTS;
+    if (CONFIG_STM32_USB_RAM_LOADER && (sts & USB_OTG_GINTSTS_USBRST)) {
+        OTG->GINTSTS = USB_OTG_GINTSTS_USBRST;
+        OTGD->DCFG &= ~USB_OTG_DCFG_DAD_Msk;
+        OTGD->DAINTMSK = 0;
+        EPOUT(0)->DOEPTSIZ = (64 | (1 << USB_OTG_DOEPTSIZ_STUPCNT_Pos)
+                            | (1 << USB_OTG_DOEPTSIZ_PKTCNT_Pos));
+        EPOUT(0)->DOEPCTL |= USB_OTG_DOEPCTL_EPENA | USB_OTG_DOEPCTL_CNAK;
+        usb_ram_bus_reset();
+    }
     if (sts & USB_OTG_GINTSTS_RXFLVL) {
         // Received data - disable irq and notify endpoint
         OTG->GINTMSK &= ~USB_OTG_GINTMSK_RXFLVLM;
@@ -451,6 +461,22 @@ OTG_FS_IRQHandler(void)
     }
 }
 
+#if CONFIG_STM32_USB_RAM_LOADER
+static void
+usb_ram_detach(void)
+{
+    OTGD->DCTL |= USB_OTG_DCTL_SDIS;
+    // Hold the pull-up off for 100 ms across both personality transitions.
+    SysTick->LOAD = CONFIG_CLOCK_FREQ / 40 - 1;
+    SysTick->VAL = 0;
+    SysTick->CTRL = SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_CLKSOURCE_Msk;
+    for (int i = 0; i < 4; i++)
+        while (!(SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk))
+            ;
+    SysTick->CTRL = 0;
+}
+#endif
+
 // Initialize the usb controller
 void
 usb_init(void)
@@ -470,6 +496,9 @@ usb_init(void)
     // Configure USB in full-speed device mode
     OTG->GUSBCFG = (USB_OTG_GUSBCFG_FDMOD | USB_OTG_GUSBCFG_PHYSEL
                     | (6 << USB_OTG_GUSBCFG_TRDT_Pos));
+#if CONFIG_STM32_USB_RAM_LOADER
+    usb_ram_detach();
+#endif
     OTGD->DCFG |= (3 << USB_OTG_DCFG_DSPD_Pos);
 #if CONFIG_MACH_STM32F446 || CONFIG_MACH_STM32H7 || CONFIG_MACH_STM32F7
     OTG->GOTGCTL = USB_OTG_GOTGCTL_BVALOEN | USB_OTG_GOTGCTL_BVALOVAL;
@@ -496,6 +525,8 @@ usb_init(void)
     // Enable interrupts
     OTGD->DIEPMSK = USB_OTG_DIEPMSK_XFRCM;
     OTG->GINTMSK = USB_OTG_GINTMSK_RXFLVLM | USB_OTG_GINTMSK_IEPINT;
+    if (CONFIG_STM32_USB_RAM_LOADER)
+        OTG->GINTMSK |= USB_OTG_GINTMSK_USBRST;
     OTG->GAHBCFG = USB_OTG_GAHBCFG_GINT;
     armcm_enable_irq(OTG_FS_IRQHandler, OTG_IRQn, 1);
 
@@ -504,3 +535,13 @@ usb_init(void)
     OTGD->DCTL = 0;
 }
 DECL_INIT(usb_init);
+
+#if CONFIG_STM32_USB_RAM_LOADER
+void
+usb_ram_disconnect(void)
+{
+    usb_ram_detach();
+    RCC->AHB2RSTR |= RCC_AHB2RSTR_OTGFSRST;
+    RCC->AHB2RSTR &= ~RCC_AHB2RSTR_OTGFSRST;
+}
+#endif

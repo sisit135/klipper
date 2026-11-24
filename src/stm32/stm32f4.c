@@ -12,6 +12,7 @@
 #include "command.h" // DECL_CONSTANT_STR
 #include "internal.h" // enable_pclock
 #include "sched.h" // sched_main
+#include "usb_ram_boot.h" // usb_ram_loader_main
 
 
 /****************************************************************
@@ -221,6 +222,8 @@ usb_hid_bootloader(void)
 void
 bootloader_request(void)
 {
+    if (CONFIG_STM32_USB_RAM_APP)
+        NVIC_SystemReset();
     try_request_canboot();
     if (CONFIG_STM32_FLASH_START_4000)
         usb_hid_bootloader();
@@ -236,19 +239,27 @@ bootloader_request(void)
 void
 armcm_main(void)
 {
-    dfu_reboot_check();
+    if (!CONFIG_STM32_USB_RAM_LOADER)
+        dfu_reboot_check();
 
     // Run SystemInit() and then restore VTOR
     SystemInit();
     SCB->VTOR = (uint32_t)VectorTable;
 
     // Reset peripheral clocks (for some bootloaders that don't)
+#if CONFIG_STM32_USB_RAM_LOADER
+    RCC->AHB1ENR = 0x38000 | RCC_AHB1ENR_CCMDATARAMEN;
+#else
     RCC->AHB1ENR = 0x38000;
+#endif
     RCC->AHB2ENR = 0;
     RCC->APB1ENR = 0;
     RCC->APB2ENR = 0;
 
     clock_setup();
 
-    sched_main();
+    if (CONFIG_STM32_USB_RAM_LOADER)
+        usb_ram_loader_main();
+    else
+        sched_main();
 }

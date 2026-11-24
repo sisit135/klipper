@@ -90,6 +90,14 @@ src-$(CONFIG_USBCANBUS) += stm32/chipid.c generic/usb_canbus.c
 src-$(CONFIG_WANT_HARD_PWM) += stm32/hard_pwm.c
 src-$(CONFIG_HAVE_GPIO_SDIO) += stm32/sdio.c
 
+ifeq ($(CONFIG_STM32_USB_RAM_LOADER),y)
+# Only USB control transfers are available in the stage-1 image.
+src-y := generic/armcm_boot.c stm32/stm32f4.c stm32/gpio.c \
+    stm32/gpioperiph.c stm32/usbotg.c stm32/watchdog.c \
+    stm32/usb_ram_loader.c stm32/usb_ram_sha256.c \
+    ../lib/stm32f4/system_stm32f4xx.c
+endif
+
 # Binary output file rules
 target-y += $(OUT)klipper.bin
 
@@ -102,6 +110,11 @@ lib/hidflash/hid-flash:
 	@echo "  Building hid-flash"
 	$(Q)make -C lib/hidflash
 
+ifneq ($(filter y,$(CONFIG_STM32_USB_RAM_APP) $(CONFIG_STM32_USB_RAM_LOADER)),)
+flash serialflash:
+	@echo "Use the USB RAM boot instructions for this build" >&2
+	@false
+else
 flash: $(OUT)klipper.bin lib/hidflash/hid-flash
 	@echo "  Flashing $< to $(FLASH_DEVICE)"
 	$(Q)$(PYTHON) ./scripts/flash_usb.py -t $(CONFIG_MCU) -d "$(FLASH_DEVICE)" -s "$(CONFIG_FLASH_APPLICATION_ADDRESS)" $(if $(NOSUDO),--no-sudo) $(OUT)klipper.bin
@@ -109,3 +122,4 @@ flash: $(OUT)klipper.bin lib/hidflash/hid-flash
 serialflash: $(OUT)klipper.bin
 	@echo "  Flashing $< to $(FLASH_DEVICE) via stm32flash"
 	$(Q)stm32flash -w $< -v -g 0 $(FLASH_DEVICE)
+endif

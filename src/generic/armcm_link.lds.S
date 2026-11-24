@@ -11,8 +11,12 @@ OUTPUT_ARCH(arm)
 
 MEMORY
 {
+#if CONFIG_STM32_USB_RAM_APP
+  ram (rwx) : ORIGIN = CONFIG_RAM_START, LENGTH = CONFIG_RAM_SIZE
+#else
   rom (rx) : ORIGIN = CONFIG_FLASH_APPLICATION_ADDRESS , LENGTH = CONFIG_FLASH_SIZE
   ram (rwx) : ORIGIN = CONFIG_RAM_START , LENGTH = CONFIG_RAM_SIZE
+#endif
 }
 
 SECTIONS
@@ -24,10 +28,18 @@ SECTIONS
         _text_vectortable_end = .;
         *(.text .text.*)
         *(.rodata .rodata*)
+#if CONFIG_STM32_USB_RAM_APP
+    } > ram
+#else
     } > rom
+#endif
 
     . = ALIGN(4);
+#if CONFIG_STM32_USB_RAM_APP
+    _data_flash = ADDR(.data);
+#else
     _data_flash = .;
+#endif
 
 #if CONFIG_ARMCM_RAM_VECTORTABLE
     .ram_vectortable (NOLOAD) : {
@@ -37,7 +49,11 @@ SECTIONS
     } > ram
 #endif
 
+#if CONFIG_STM32_USB_RAM_APP
+    .data :
+#else
     .data : AT (_data_flash)
+#endif
     {
         . = ALIGN(4);
         _data_start = .;
@@ -63,6 +79,11 @@ SECTIONS
         . = . + CONFIG_STACK_SIZE;
         _stack_end = .;
     } > ram
+
+#if CONFIG_STM32_USB_RAM_LOADER
+    ASSERT(LOADADDR(.data) + SIZEOF(.data) <= ORIGIN(rom) + 0x4000,
+           "USB RAM loader must fit in the first 16 KiB flash sector")
+#endif
 
     /DISCARD/ : {
         // The .init/.fini sections are used by __libc_init_array(), but

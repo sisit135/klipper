@@ -406,7 +406,7 @@ ctr_lookup_output(const char *str)
             self.msg_to_encid[self.messages_by_name.get(msgname, msgname)]: cmd
             for msgname, cmd in self.commands.items()
         }
-        max_cmd_encid = max(cmd_by_encid.keys())
+        max_cmd_encid = max(cmd_by_encid) if cmd_by_encid else -1
         index = []
         externs = {}
         for encoded_msgid in range(max_cmd_encid+1):
