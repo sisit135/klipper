@@ -541,7 +541,5 @@ void
 usb_ram_disconnect(void)
 {
     usb_ram_detach();
-    RCC->AHB2RSTR |= RCC_AHB2RSTR_OTGFSRST;
-    RCC->AHB2RSTR &= ~RCC_AHB2RSTR_OTGFSRST;
 }
 #endif

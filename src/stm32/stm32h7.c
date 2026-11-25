@@ -12,6 +12,7 @@
 #include "command.h" // DECL_CONSTANT_STR
 #include "internal.h" // get_pclock_frequency
 #include "sched.h" // sched_main
+#include "usb_ram_boot.h" // usb_ram_loader_main
 
 
 /****************************************************************
@@ -195,10 +196,38 @@ clock_setup(void)
  * Bootloader
  ****************************************************************/
 
+#if CONFIG_STM32_USB_RAM_LOADER
+void
+usb_ram_prepare_handoff(void)
+{
+    // Write the image back to AXI SRAM before the SRAM reset handler runs.
+    SCB_DisableDCache();
+    SCB_DisableICache();
+
+    // PA11/PA12 use USB2 OTG FS on the H743.
+    RCC->AHB1RSTR |= RCC_AHB1RSTR_USB2OTGFSRST;
+    RCC->AHB1RSTR &= ~RCC_AHB1RSTR_USB2OTGFSRST;
+    RCC->APB1HRSTR |= RCC_APB1HRSTR_CRSRST;
+    RCC->APB1HRSTR &= ~RCC_APB1HRSTR_CRSRST;
+
+    RCC->CR |= RCC_CR_HSION;
+    while (!(RCC->CR & RCC_CR_HSIRDY))
+        ;
+    RCC->CFGR &= ~RCC_CFGR_SW_Msk;
+    while ((RCC->CFGR & RCC_CFGR_SWS_Msk) != RCC_CFGR_SWS_HSI)
+        ;
+    RCC->CR &= ~RCC_CR_PLL1ON;
+    while (RCC->CR & RCC_CR_PLL1RDY)
+        ;
+}
+#endif
+
 // Handle reboot requests
 void
 bootloader_request(void)
 {
+    if (CONFIG_STM32_USB_RAM_APP)
+        NVIC_SystemReset();
     try_request_canboot();
     dfu_reboot();
 }
@@ -227,9 +256,21 @@ armcm_main(void)
 
     SCB->VTOR = (uint32_t)VectorTable;
 
-    dfu_reboot_check();
+    if (!CONFIG_STM32_USB_RAM_LOADER)
+        dfu_reboot_check();
 
+#if CONFIG_STM32_USB_RAM_LOADER
+    // Initialize AXI SRAM ECC with aligned doubleword writes before enabling
+    // the D-cache or accepting byte writes from DFU.
+    volatile uint64_t *p = (void *)CONFIG_STM32_USB_RAM_APP_BASE;
+    for (uint32_t i = 0; i < CONFIG_STM32_USB_RAM_APP_SIZE / sizeof(*p); i++)
+        p[i] = 0;
+    __DSB();
+#endif
     clock_setup();
 
-    sched_main();
+    if (CONFIG_STM32_USB_RAM_LOADER)
+        usb_ram_loader_main();
+    else
+        sched_main();
 }

@@ -11,23 +11,28 @@ import subprocess
 import tempfile
 import time
 
-APP_BASE = 0x20000000
-APP_END = 0x20020000
+# Executable SRAM bounds and stage-1 bcdDevice, matching STM32 Kconfig.
+TARGETS = {
+    'stm32f407': (0x20000000, 0x20020000, 0x0100),
+    'stm32h743': (0x24000000, 0x24080000, 0x0101),
+}
+DEFAULT_MCU = 'stm32f407'
 BLOCK_SIZE = 64
 DNLOAD, GETSTATUS, CLRSTATUS, ABORT = 1, 3, 4, 6
 IDLE, DNLOAD_IDLE, MANIFEST_WAIT_RESET, ERROR = 2, 5, 8, 10
 
 
-def read_image(path, signature, public_key):
+def read_image(path, signature, public_key, mcu):
+    app_base, app_end, _ = TARGETS[mcu]
     with path.open('rb') as source:
-        image = source.read(APP_END - APP_BASE + 1)
-    if not 8 <= len(image) <= APP_END - APP_BASE:
-        raise ValueError('Image size is outside the STM32F407 SRAM window')
+        image = source.read(app_end - app_base + 1)
+    if not 8 <= len(image) <= app_end - app_base:
+        raise ValueError('Image size is outside the %s SRAM window' % mcu)
     msp, entry = struct.unpack_from('<II', image)
     reset_address = entry & ~1
-    if (msp != APP_END or not entry & 1
-            or not APP_BASE + 8 <= reset_address < APP_BASE + len(image)):
-        raise ValueError('Image does not have an STM32F407 SRAM vector table')
+    if (msp != app_end or not entry & 1
+            or not app_base + 8 <= reset_address < app_base + len(image)):
+        raise ValueError('Image does not have a %s SRAM vector table' % mcu)
     # Authenticate the same bytes that will be sent to USB.
     with tempfile.TemporaryDirectory() as directory:
         snapshot = Path(directory) / 'image.bin'
@@ -37,7 +42,7 @@ def read_image(path, signature, public_key):
              '-inkey', str(public_key), '-rawin', '-in', str(snapshot),
              '-sigfile', str(signature)],
             check=True, stdout=subprocess.DEVNULL)
-    header = struct.pack('<8sII32s', b'KLRAM001', APP_BASE, len(image),
+    header = struct.pack('<8sII32s', b'KLRAM001', app_base, len(image),
                          hashlib.sha256(image).digest())
     return header, image
 
@@ -46,9 +51,10 @@ def device_path(device):
     return '%d-%s' % (device.bus, '.'.join(map(str, device.port_numbers or ())))
 
 
-def find_dfu(devices, port):
+def find_dfu(devices, port, mcu):
+    _, _, version = TARGETS[mcu]
     for device in devices:
-        if device_path(device) != port:
+        if device_path(device) != port or device.bcdDevice != version:
             continue
         for config in device:
             for interface in config:
@@ -60,7 +66,7 @@ def find_dfu(devices, port):
                         if dfu_desc == bytes((9, 0x21, 1, 0, 0, BLOCK_SIZE,
                                               0, 0x10, 0x01)):
                             return device
-    raise ValueError('No matching DFU device at USB port %s' % port)
+    raise ValueError('No %s RAM DFU loader at USB port %s' % (mcu, port))
 
 
 def download(device, header, image):
@@ -117,6 +123,8 @@ def main():
     parser.add_argument('--public-key', type=Path, required=True)
     parser.add_argument('--port', required=True,
                         help='Linux USB path, e.g. 1-2.3')
+    parser.add_argument('--mcu', choices=TARGETS, default=DEFAULT_MCU,
+                        help='MCU to boot (default %(default)s)')
     parser.add_argument('--vid', type=lambda s: int(s, 0), default=0x1d50)
     parser.add_argument('--pid', type=lambda s: int(s, 0), default=0x614e)
     args = parser.parse_args()
@@ -129,10 +137,11 @@ def main():
     except ImportError:
         parser.exit(1, 'PyUSB is required for USB RAM boot\n')
     try:
-        header, image = read_image(args.image, args.signature, args.public_key)
+        header, image = read_image(args.image, args.signature,
+                                   args.public_key, args.mcu)
         devices = usb.core.find(find_all=True, idVendor=args.vid,
                                 idProduct=args.pid)
-        device = find_dfu(devices, args.port)
+        device = find_dfu(devices, args.port, args.mcu)
         try:
             usb.util.claim_interface(device, 0)
             download(device, header, image)

@@ -218,6 +218,27 @@ usb_hid_bootloader(void)
     NVIC_SystemReset();
 }
 
+#if CONFIG_STM32_USB_RAM_LOADER
+void
+usb_ram_prepare_handoff(void)
+{
+    RCC->AHB2RSTR |= RCC_AHB2RSTR_OTGFSRST;
+    RCC->AHB2RSTR &= ~RCC_AHB2RSTR_OTGFSRST;
+
+    // Return clocks to a state the application's SystemInit can take over.
+    RCC->CR |= RCC_CR_HSION;
+    while (!(RCC->CR & RCC_CR_HSIRDY))
+        ;
+    RCC->CFGR &= ~RCC_CFGR_SW_Msk;
+    while (RCC->CFGR & RCC_CFGR_SWS_Msk)
+        ;
+    RCC->CFGR = 0;
+    RCC->CR &= ~RCC_CR_PLLON;
+    while (RCC->CR & RCC_CR_PLLRDY)
+        ;
+}
+#endif
+
 // Handle reboot requests
 void
 bootloader_request(void)

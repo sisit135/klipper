@@ -81,8 +81,8 @@ SECTIONS
     } > ram
 
 #if CONFIG_STM32_USB_RAM_LOADER
-    ASSERT(LOADADDR(.data) + SIZEOF(.data) <= ORIGIN(rom) + 0x4000,
-           "USB RAM loader must fit in the first 16 KiB flash sector")
+    ASSERT(LOADADDR(.data) + SIZEOF(.data) <= ORIGIN(rom) + CONFIG_STM32_USB_RAM_LOADER_FLASH_SIZE,
+           "USB RAM loader must fit in the first flash sector")
 #endif
 
     /DISCARD/ : {

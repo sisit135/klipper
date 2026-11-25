@@ -92,10 +92,13 @@ src-$(CONFIG_HAVE_GPIO_SDIO) += stm32/sdio.c
 
 ifeq ($(CONFIG_STM32_USB_RAM_LOADER),y)
 # Only USB control transfers are available in the stage-1 image.
-src-y := generic/armcm_boot.c stm32/stm32f4.c stm32/gpio.c \
-    stm32/gpioperiph.c stm32/usbotg.c stm32/watchdog.c \
-    stm32/usb_ram_loader.c stm32/usb_ram_sha256.c \
+src-y := generic/armcm_boot.c generic/armcm_irq.c stm32/gpioperiph.c \
+    stm32/usbotg.c \
+    stm32/watchdog.c stm32/usb_ram_loader.c stm32/usb_ram_sha256.c
+src-$(CONFIG_MACH_STM32F407) += stm32/stm32f4.c stm32/gpio.c \
     ../lib/stm32f4/system_stm32f4xx.c
+src-$(CONFIG_MACH_STM32H743) += stm32/stm32h7.c stm32/stm32h7_gpio.c \
+    stm32/clockline.c ../lib/stm32h7/system_stm32h7xx.c
 endif
 
 # Binary output file rules

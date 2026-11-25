@@ -1,4 +1,4 @@
-// USB DFU 1.1 download-only loader for the STM32F407.
+// USB DFU 1.1 download-only loader for supported STM32 targets.
 
 #include <string.h>
 #include "autoconf.h"
@@ -8,6 +8,9 @@
 #include "internal.h"
 #include "sched.h"
 #include "usb_ram_boot.h"
+
+#define USB_RAM_APP_BASE CONFIG_STM32_USB_RAM_APP_BASE
+#define USB_RAM_APP_END (USB_RAM_APP_BASE + CONFIG_STM32_USB_RAM_APP_SIZE)
 
 enum {
     DFU_DNLOAD = 1, DFU_GETSTATUS = 3, DFU_CLRSTATUS = 4,
@@ -21,7 +24,8 @@ static const struct usb_device_descriptor device = {
     .bLength = sizeof(device), .bDescriptorType = USB_DT_DEVICE,
     .bcdUSB = 0x0200, .bMaxPacketSize0 = USB_CDC_EP0_SIZE,
     .idVendor = CONFIG_USB_VENDOR_ID, .idProduct = CONFIG_USB_DEVICE_ID,
-    .bcdDevice = 0x0100, .bNumConfigurations = 1,
+    .bcdDevice = CONFIG_STM32_USB_RAM_LOADER_DEVICE_VERSION,
+    .bNumConfigurations = 1,
 };
 
 static const struct {
@@ -272,17 +276,7 @@ start_application(void)
 
     __disable_irq();
     usb_ram_disconnect();
-    // Return clocks to a state the application's SystemInit can take over.
-    RCC->CR |= RCC_CR_HSION;
-    while (!(RCC->CR & RCC_CR_HSIRDY))
-        ;
-    RCC->CFGR &= ~RCC_CFGR_SW_Msk;
-    while (RCC->CFGR & RCC_CFGR_SWS_Msk)
-        ;
-    RCC->CFGR = 0;
-    RCC->CR &= ~RCC_CR_PLLON;
-    while (RCC->CR & RCC_CR_PLLRDY)
-        ;
+    usb_ram_prepare_handoff();
     SysTick->CTRL = 0;
     SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
     for (unsigned int i = 0; i < ARRAY_SIZE(NVIC->ICER); i++) {

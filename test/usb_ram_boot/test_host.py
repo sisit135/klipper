@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
@@ -41,24 +42,49 @@ class HostTests(unittest.TestCase):
             public = root / 'public.pem'
             image = root / 'app.bin'
             signature = root / 'app.sig'
-            payload = struct.pack('<II', boot.APP_END, boot.APP_BASE + 9)
-            payload += b'\x00\xbf'
-            image.write_bytes(payload)
             subprocess.run(['openssl', 'genpkey', '-algorithm', 'Ed25519',
                             '-out', str(private)], check=True)
             subprocess.run(['openssl', 'pkey', '-in', str(private), '-pubout',
                             '-out', str(public)], check=True)
-            subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin',
-                            '-inkey', str(private), '-in', str(image),
-                            '-out', str(signature)], check=True)
-            header, data = boot.read_image(image, signature, public)
-            self.assertEqual(data, payload)
-            self.assertEqual(struct.unpack('<8sII32s', header),
-                             (b'KLRAM001', boot.APP_BASE, len(payload),
-                              hashlib.sha256(payload).digest()))
-            image.write_bytes(payload + b'\x00')
-            with self.assertRaises(subprocess.CalledProcessError):
-                boot.read_image(image, signature, public)
+            for mcu, base, stack, other in (
+                    ('stm32f407', 0x20000000, 0x20020000, 'stm32h743'),
+                    ('stm32h743', 0x24000000, 0x24080000, 'stm32f407')):
+                with self.subTest(mcu=mcu):
+                    payload = struct.pack('<II', stack, base + 9) + b'\x00\xbf'
+                    image.write_bytes(payload)
+                    subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin',
+                                    '-inkey', str(private), '-in', str(image),
+                                    '-out', str(signature)], check=True)
+                    header, data = boot.read_image(image, signature, public,
+                                                   mcu)
+                    self.assertEqual(data, payload)
+                    self.assertEqual(struct.unpack('<8sII32s', header),
+                                     (b'KLRAM001', base, len(payload),
+                                      hashlib.sha256(payload).digest()))
+                    with self.assertRaisesRegex(ValueError, 'vector table'):
+                        boot.read_image(image, signature, public, other)
+                    image.write_bytes(payload + b'\x00')
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        boot.read_image(image, signature, public, mcu)
+
+    def test_dfu_device_must_match_selected_mcu(self):
+        interface = SimpleNamespace(
+            bInterfaceClass=0xfe, bInterfaceSubClass=1, bInterfaceProtocol=2,
+            bInterfaceNumber=0, bAlternateSetting=0,
+            extra_descriptors=bytes((9, 0x21, 1, 0, 0, 64, 0, 0x10, 1)))
+
+        class Configuration(list):
+            bConfigurationValue = 1
+
+        class Device(list):
+            bus = 1
+            port_numbers = (2, 3)
+            bcdDevice = 0x0101
+
+        device = Device([Configuration([interface])])
+        self.assertIs(boot.find_dfu([device], '1-2.3', 'stm32h743'), device)
+        with self.assertRaisesRegex(ValueError, 'No stm32f407 RAM DFU loader'):
+            boot.find_dfu([device], '1-2.3', 'stm32f407')
 
     def test_download_recovers_and_numbers_blocks(self):
         device = DfuDevice()

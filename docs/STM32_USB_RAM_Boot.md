@@ -1,14 +1,21 @@
-# Experimental STM32F407 USB RAM boot
+# Experimental STM32 USB RAM boot
 
-The test target is an STM32F407 with an 8 MHz crystal and USB FS on
-PA11/PA12. Verify the clock and wiring against your board before
-programming it. Use a bench board with motion and heater power off.
+The initial targets are STM32F407 and STM32H743 with USB FS on PA11/PA12.
+The supplied configurations use an 8 MHz crystal. Verify the clock and
+wiring against your board before programming it. Use a bench board with
+motion and heater power off.
 
-Stage 1 resides in the first 16 KiB Flash sector at `0x08000000`. Its
-stack and writable data are in CCM. A Raspberry Pi sends the signed
-Klipper application to the 128 KiB executable SRAM window starting at
-`0x20000000`. The app linker places code, initialized data, BSS, heap,
-and stack in that window. After a reset, the Pi must send the image again.
+| Target | Stage-1 data and stack | Application memory | First Flash sector |
+| --- | --- | --- | --- |
+| STM32F407 | 64 KiB CCM at `0x10000000` | 128 KiB SRAM at `0x20000000` | 16 KiB |
+| STM32H743 | 128 KiB DTCM at `0x20000000` | 512 KiB AXI SRAM at `0x24000000` | 128 KiB |
+
+Stage 1 starts in Flash at `0x08000000`. The Raspberry Pi sends the
+signed Klipper application to the selected MCU's SRAM window. The app
+linker places code, initialized data, BSS, heap, and stack in that window.
+On the H743, stage 1 initializes AXI SRAM before accepting the download,
+then cleans and disables the Cortex-M7 caches before transferring
+control. After a reset, the Pi must send the image again.
 
 ## Build and provision
 
@@ -17,15 +24,20 @@ in separate output directories. Run the following from the Klipper
 checkout in Bash.
 
 ```bash
+mcu=stm32f407 # or stm32h743
 build_dir=$(mktemp -d)
 for mode in loader app; do
     config="$build_dir/$mode.config"
     out="$build_dir/$mode/"
-    cp "config/usb-ram-boot/stm32f407-$mode.config" "$config"
+    cp "config/usb-ram-boot/$mcu-$mode.config" "$config"
     make KCONFIG_CONFIG="$config" OUT="$out" olddefconfig
     make -j"$(nproc)" KCONFIG_CONFIG="$config" OUT="$out"
 done
 ```
+
+In `make menuconfig`, select the MCU and USB on PA11/PA12.
+Under **Bootloader offset**, choose **USB RAM boot stage-1 loader** or
+**USB RAM boot application** for the corresponding build.
 
 Back up the board's original Flash contents before provisioning. Use an
 SWD programmer to program and verify only `$build_dir/loader/klipper.bin`
@@ -51,10 +63,12 @@ and serial devices. Use the physical Linux port path from
 
 ```bash
 python3 scripts/usb_ram_boot.py klipper.bin --signature klipper.sig \
-    --public-key trusted-public.pem --port 1-2.3
+    --public-key trusted-public.pem --mcu stm32h743 --port 1-2.3
 ```
 
-The helper prints the CDC device path after the same USB port
+Set `--mcu` to the MCU used to build and provision the two images.
+The helper checks that the image and DFU device match the selected MCU.
+It defaults to STM32F407 when `--mcu` is omitted. It prints the CDC device path after the same USB port
 re-enumerates. Open it with Klipper's existing CDC console using the
 Klippy Python environment, for example:
 
@@ -69,7 +83,7 @@ configuration. Stop the console before Klippy opens the same device.
 The stage-1 DFU and application CDC personalities have distinct
 interface descriptors and use the configured Klipper VID/PID. The DFU
 loader accepts one versioned image format. Block 0 carries the 48-byte
-`KLRAM001` header with the fixed SRAM address, byte size, and SHA-256.
+`KLRAM001` header with the target SRAM address, byte size, and SHA-256.
 Consecutive 64-byte blocks carry image data, with a short final block
 when needed. A zero-length block starts validation. The loader checks
 the digest, initial stack pointer and Thumb entry point before handing
