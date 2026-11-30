@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2026  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import sys, os, zlib, logging, math, struct
+import sys, os, zlib, logging, math, struct, subprocess, tempfile
 import serialhdl, msgproto, pins, chelper, clocksync
 
 class error(Exception):
@@ -799,6 +799,27 @@ class MCUConnectHelper:
             if not (self._serialport.startswith("/dev/rpmsg_")
                     or self._serialport.startswith("/tmp/klipper_host_")):
                 self._baud = config.getint('baud', 250000, minval=2400)
+        # Optional host-side USB RAM boot before connecting the USB serial port
+        self._usb_ram_boot = None
+        usb_port = config.get('usb_ram_boot_port', None)
+        if usb_port is not None:
+            if self._canbus_iface is not None or not self._baud:
+                raise config.error("USB RAM boot requires a USB serial MCU")
+            if sys.version_info[0] < 3:
+                raise config.error("USB RAM boot requires Python 3")
+            script = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.realpath(__file__))), 'scripts', 'usb_ram_boot.py')
+            target = config.getchoice('usb_ram_boot_mcu',
+                                       ['stm32f407', 'stm32h743'])
+            key = config.get('usb_ram_boot_public_key')
+            self._usb_ram_boot = [
+                sys.executable, script, '--if-present', '--port', usb_port,
+                '--mcu', target, '--public-key', os.path.expanduser(key),
+                '--vid', config.get('usb_ram_boot_vid', '0x1d50'),
+                '--pid', config.get('usb_ram_boot_pid', '0x614e')]
+            out_dir = config.get('usb_ram_boot_out_dir', None)
+            if out_dir is not None:
+                self._usb_ram_boot += ['--out-dir', os.path.expanduser(out_dir)]
         # Shutdown tracking
         self._emergency_stop_cmd = None
         self._is_shutdown = self._is_timeout = False
@@ -865,7 +886,49 @@ class MCUConnectHelper:
         dfile.close()
         self._serial.connect_file(outfile, dict_data)
         self._clocksync.connect_file(self._serial)
+    def _load_usb_ram_app(self):
+        args = self._usb_ram_boot
+        if not os.path.exists(self._serialport):
+            args = args + ['--wait-for-dfu', '5']
+        deadline = self._reactor.monotonic() + 180.
+        with tempfile.TemporaryFile() as output:
+            try:
+                proc = subprocess.Popen(args, stdout=output,
+                                        stderr=subprocess.STDOUT)
+            except OSError as exc:
+                raise error("MCU '%s' USB RAM boot: %s" % (self._name, exc))
+            try:
+                while proc.poll() is None:
+                    now = self._reactor.monotonic()
+                    if now >= deadline:
+                        raise error("MCU '%s' USB RAM boot timed out"
+                                    % (self._name,))
+                    self._reactor.pause(min(now + 0.1, deadline))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+            output.seek(0)
+            result = output.read().decode('utf-8', 'replace').strip()
+        if proc.returncode:
+            raise error("MCU '%s' USB RAM boot failed: %s" %
+                        (self._name, result))
+        if result:
+            logging.info("MCU '%s' USB RAM application loaded on %s",
+                         self._name, result)
+            deadline = self._reactor.monotonic() + 5.
+            while self._reactor.monotonic() < deadline:
+                try:
+                    if os.path.samefile(result, self._serialport):
+                        return
+                except OSError:
+                    pass
+                self._reactor.pause(self._reactor.monotonic() + 0.1)
+            raise error("MCU '%s' USB RAM boot found %s, expected %s"
+                        % (self._name, result, self._serialport))
     def _attach(self):
+        if self._usb_ram_boot is not None:
+            self._load_usb_ram_app()
         self._restart_helper.check_restart_on_attach()
         try:
             if self._canbus_iface is not None:

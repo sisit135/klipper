@@ -1,13 +1,16 @@
 # Tests for the Raspberry Pi side of the RAM boot protocol.
 
+import contextlib
 import hashlib
+import io
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import usb_ram_boot as boot
@@ -21,6 +24,8 @@ class DfuDevice:
 
     def ctrl_transfer(self, request_type, request, number, index, data,
                       timeout):
+        if request_type == 0xa1 and request == boot.GETSTATE:
+            return bytes((self.state,))
         if request_type == 0xa1 and request == boot.GETSTATUS:
             return bytes((self.error, 0, 0, 0, self.state, 0))
         if request == boot.CLRSTATUS:
@@ -105,6 +110,48 @@ class HostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'No stm32f407 RAM DFU loader'):
             boot.find_dfu([device], '1-2.3', 'stm32f407')
 
+    def test_probe_only_downloads_for_matching_dfu(self):
+        usb = ModuleType('usb')
+        usb.core = ModuleType('usb.core')
+        usb.util = ModuleType('usb.util')
+        device = DfuDevice()
+        usb.core.find = lambda **kwargs: []
+        usb.util.claim_interface = lambda device, interface: None
+        usb.util.dispose_resources = lambda device: None
+        modules = {'usb': usb, 'usb.core': usb.core, 'usb.util': usb.util}
+        args = ['usb_ram_boot.py', '--if-present', '--mcu', 'stm32h743',
+                '--port', '1-2.3', '--public-key', 'trusted.pem',
+                '--vid', '0x1d50', '--pid', '0x6150']
+        with patch.dict(sys.modules, modules), patch.object(sys, 'argv', args):
+            with patch.object(boot, 'read_image') as read:
+                boot.main()
+            read.assert_not_called()
+
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                image = root / 'app_fw_image_stm32h743.bin'
+                image.touch()
+                args.extend(['--out-dir', directory])
+                output = io.StringIO()
+                signed_image = (bytes(48), b'app')
+                with patch.object(usb.core, 'find', return_value=[]) as find, \
+                        patch.object(boot, 'find_dfu',
+                                     return_value=device) as probe, \
+                        patch.object(boot, 'read_image',
+                                     return_value=signed_image) as read, \
+                        patch.object(boot, 'wait_cdc',
+                                     return_value='/dev/ttyACM1'), \
+                        contextlib.redirect_stdout(output):
+                    boot.main()
+                find.assert_called_once_with(find_all=True, idVendor=0x1d50,
+                                             idProduct=0x6150)
+                probe.assert_called_once_with([], '1-2.3', 'stm32h743')
+                read.assert_called_once_with(image, image.with_suffix('.sig'),
+                                             Path('trusted.pem'), 'stm32h743')
+                self.assertEqual(device.blocks,
+                                 [(0, bytes(48)), (1, b'app'), (2, b'')])
+                self.assertEqual(output.getvalue().strip(), '/dev/ttyACM1')
+
     def test_download_recovers_and_numbers_blocks(self):
         device = DfuDevice()
         header = bytes(48)
@@ -112,6 +159,13 @@ class HostTests(unittest.TestCase):
         boot.download(device, header, image)
         self.assertEqual(device.blocks,
                          [(0, header), (1, bytes(64)), (2, bytes(1)), (3, b'')])
+
+    def test_pending_manifest_does_not_boot_previous_image(self):
+        device = DfuDevice()
+        device.state = boot.MANIFEST_SYNC
+        with self.assertRaisesRegex(ValueError, 'reset the MCU'):
+            boot.download(device, bytes(48), bytes(65))
+        self.assertEqual(device.blocks, [])
 
     def test_download_stops_on_device_error(self):
         device = DfuDevice()

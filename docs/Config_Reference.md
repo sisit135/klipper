@@ -46,6 +46,21 @@ serial:
 #canbus_interface:
 #   If using a device connected to a CAN bus then this sets the CAN
 #   network interface to use. The default is 'can0'.
+#usb_ram_boot_port:
+#   Physical Linux USB port, such as 1-2.3. When set, Klippy looks for
+#   a matching STM32 USB RAM bootloader at startup before opening serial.
+#usb_ram_boot_mcu:
+#   STM32 RAM boot target, stm32f407 or stm32h743. Required when
+#   usb_ram_boot_port is set.
+#usb_ram_boot_public_key:
+#   Absolute path to the trusted public key. Required when
+#   usb_ram_boot_port is set.
+#usb_ram_boot_out_dir:
+#   Directory containing the app_fw_image binary and matching .sig file.
+#   The default is out/ in the Klipper checkout.
+#usb_ram_boot_vid: 0x1d50
+#usb_ram_boot_pid: 0x614e
+#   Expected stage-1 USB vendor and product IDs.
 #restart_method:
 #   This controls the mechanism the host will use to reset the
 #   micro-controller. The choices are 'arduino', 'cheetah', 'rpi_usb',

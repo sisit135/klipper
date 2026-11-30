@@ -117,6 +117,31 @@ the prototype assumes a trusted USB host. An STM32 that must enforce
 authenticity independently needs a provisioned MCU-side trust anchor
 and signature verification.
 
+## Load automatically at Klippy startup
+
+Install PyUSB in the Klippy Python 3 environment, and give the Klippy
+service account access to libusb, OpenSSL, the DFU and CDC devices, and
+the signed image and trusted public key. Set the physical USB port and
+MCU type in the MCU configuration. Use the serial path of that MCU's
+CDC application, as in this example:
+
+```ini
+[mcu]
+serial: /dev/serial/by-id/usb-Klipper_stm32h743xx_EXAMPLE-if00
+usb_ram_boot_port: 1-2.3
+usb_ram_boot_mcu: stm32h743
+usb_ram_boot_public_key: /home/pi/klipper-keys/trusted-public.pem
+```
+
+Klippy probes for the stage-1 DFU interface on the configured port before
+opening the serial connection. If it matches, Klippy verifies the signed
+image from `out/`, downloads it to SRAM, and waits for the configured
+serial path to resolve to the new CDC device. If no matching DFU loader
+appears, Klippy attempts the normal serial connection. A matching loader
+with an invalid or missing image produces a startup error. Use
+`usb_ram_boot_out_dir`, `usb_ram_boot_vid`, and `usb_ram_boot_pid` for
+nondefault paths or USB IDs.
+
 ## Bench acceptance
 
 1. Cold boot the STM32 and confirm a DFU interface at the selected port.

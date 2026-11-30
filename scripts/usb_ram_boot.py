@@ -19,8 +19,13 @@ TARGETS = {
 DEFAULT_MCU = 'stm32f407'
 DEFAULT_OUT = Path(__file__).resolve().parents[1] / 'out'
 BLOCK_SIZE = 64
-DNLOAD, GETSTATUS, CLRSTATUS, ABORT = 1, 3, 4, 6
-IDLE, DNLOAD_IDLE, MANIFEST_WAIT_RESET, ERROR = 2, 5, 8, 10
+DNLOAD, GETSTATUS, CLRSTATUS, GETSTATE, ABORT = 1, 3, 4, 5, 6
+IDLE, DNLOAD_SYNC, DNLOAD_IDLE = 2, 3, 5
+MANIFEST_SYNC, MANIFEST_WAIT_RESET, ERROR = 6, 8, 10
+
+
+class DfuNotFound(ValueError):
+    pass
 
 
 def discover_image(out_dir, mcu):
@@ -85,7 +90,7 @@ def find_dfu(devices, port, mcu):
                         if dfu_desc == bytes((9, 0x21, 1, 0, 0, BLOCK_SIZE,
                                               0, 0x10, 0x01)):
                             return device
-    raise ValueError('No %s RAM DFU loader at USB port %s' % (mcu, port))
+    raise DfuNotFound('No %s RAM DFU loader at USB port %s' % (mcu, port))
 
 
 def download(device, header, image):
@@ -106,10 +111,15 @@ def download(device, header, image):
             raise ValueError('DFU status %d in state %d, expected state %d'
                              % (error, state, expected))
 
-    _, state = status()
+    data = device.ctrl_transfer(0xa1, GETSTATE, 0, 0, 1, 5000)
+    if len(data) != 1:
+        raise ValueError('Short DFU state reply')
+    state = data[0]
+    if state in (MANIFEST_SYNC, MANIFEST_WAIT_RESET):
+        raise ValueError('Previous DFU manifestation pending; reset the MCU')
     if state == ERROR:
         send(CLRSTATUS)
-    elif state == DNLOAD_IDLE:
+    elif state in (DNLOAD_SYNC, DNLOAD_IDLE):
         send(ABORT)
     expect(IDLE)
     send(DNLOAD, 0, header)
@@ -149,22 +159,19 @@ def main():
     parser.add_argument('--mcu', choices=TARGETS,
                         help='MCU to boot (default: discovered MCU, or '
                              'stm32f407 for an explicit image)')
+    parser.add_argument('--if-present', action='store_true',
+                        help='return success if the configured DFU loader '
+                             'is absent (requires --mcu)')
+    parser.add_argument('--wait-for-dfu', type=int, default=0,
+                        help='seconds to wait for the DFU loader to appear')
     parser.add_argument('--vid', type=lambda s: int(s, 0), default=0x1d50)
     parser.add_argument('--pid', type=lambda s: int(s, 0), default=0x614e)
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9]+-[0-9]+(?:\.[0-9]+)*', args.port):
         parser.error('--port must be a physical USB path such as 1-2.3')
 
-    try:
-        if args.image is None:
-            image_path, mcu = discover_image(args.out_dir, args.mcu)
-        else:
-            image_path, mcu = args.image, args.mcu or DEFAULT_MCU
-        signature = args.signature or image_path.with_suffix('.sig')
-        header, image = read_image(image_path, signature,
-                                   args.public_key, mcu)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        parser.exit(1, 'USB RAM boot failed: %s\n' % exc)
+    if args.if_present and not args.mcu:
+        parser.error('--if-present requires --mcu')
 
     try:
         import usb.core
@@ -172,9 +179,30 @@ def main():
     except ImportError:
         parser.exit(1, 'PyUSB is required for USB RAM boot\n')
     try:
-        devices = usb.core.find(find_all=True, idVendor=args.vid,
-                                idProduct=args.pid)
-        device = find_dfu(devices, args.port, mcu)
+        mcu = args.mcu
+        image_path = args.image
+        if mcu is None and image_path is None:
+            image_path, mcu = discover_image(args.out_dir, None)
+        mcu = mcu or DEFAULT_MCU
+        deadline = time.monotonic() + args.wait_for_dfu
+        while True:
+            devices = usb.core.find(find_all=True, idVendor=args.vid,
+                                    idProduct=args.pid)
+            try:
+                device = find_dfu(devices, args.port, mcu)
+            except DfuNotFound:
+                if time.monotonic() >= deadline:
+                    if args.if_present:
+                        return
+                    raise
+                time.sleep(0.1)
+            else:
+                break
+        if image_path is None:
+            image_path, _ = discover_image(args.out_dir, mcu)
+        signature = args.signature or image_path.with_suffix('.sig')
+        header, image = read_image(image_path, signature,
+                                   args.public_key, mcu)
         try:
             usb.util.claim_interface(device, 0)
             download(device, header, image)
@@ -186,7 +214,7 @@ def main():
                 if exc.errno != errno.ENODEV:
                     raise
         print(wait_cdc(args.port, 10))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, 'USB RAM boot failed: %s\n' % exc)
 
 
