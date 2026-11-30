@@ -37,7 +37,11 @@ done
 
 In `make menuconfig`, select the MCU and USB on PA11/PA12.
 Under **Bootloader offset**, choose **USB RAM boot stage-1 loader** or
-**USB RAM boot application** for the corresponding build.
+**USB RAM boot application** for the corresponding build. For an
+application build, enable **Enable extra low-level configuration
+options** and select **Dynamic loading over USB**. This names the binary
+`app_fw_image_<mcu>.bin`. The supplied application configs enable it.
+Use separate output directories when switching build modes.
 
 Back up the board's original Flash contents before provisioning. Use an
 SWD programmer to program and verify only `$build_dir/loader/klipper.bin`
@@ -47,28 +51,34 @@ these configurations to prevent accidental use of a Flash workflow.
 
 ## Sign, download, and connect
 
-Sign `$build_dir/app/klipper.bin` on a trusted machine with OpenSSL and an
-Ed25519 private key. Pass the image, its detached signature, and the
-trusted public key to the Pi. Keep the private key on the signing machine.
+Sign the app binary on a trusted machine with OpenSSL and an Ed25519
+private key. Copy the binary and its detached signature to the Pi and keep
+the private key on the signing machine.
 
 ```bash
+image="$build_dir/app/app_fw_image_$mcu.bin"
 openssl pkeyutl -sign -rawin -inkey signing-key.pem \
-    -in "$build_dir/app/klipper.bin" -out klipper.sig
+    -in "$image" -out "${image%.bin}.sig"
 ```
 
 On the Pi, install PyUSB into a Python 3 environment with access to
 libusb, OpenSSL, and a user account authorized to open the project's USB
 and serial devices. Use the physical Linux port path from
-`/sys/bus/usb/devices`. For example:
+`/sys/bus/usb/devices`. Put the binary and signature in the Klipper
+checkout's `out/` directory, or specify another directory with `--out-dir`.
 
 ```bash
-python3 scripts/usb_ram_boot.py klipper.bin --signature klipper.sig \
-    --public-key trusted-public.pem --mcu stm32h743 --port 1-2.3
+python3 scripts/usb_ram_boot.py --public-key trusted-public.pem --port 1-2.3
 ```
 
-Set `--mcu` to the MCU used to build and provision the two images.
-The helper checks that the image and DFU device match the selected MCU.
-It defaults to STM32F407 when `--mcu` is omitted. It prints the CDC device path after the same USB port
+The helper discovers a single `app_fw_image_<mcu>.bin` or
+`app_fw_image_<mcu>_<suffix>.bin` and uses its matching `.sig` file.
+Use `--mcu` if the directory contains images for both MCUs. For multiple
+images of one MCU, pass the intended image as a positional argument.
+Explicit paths use STM32F407 by default, so pass `--mcu stm32h743` for
+an explicit H743 image. Use `--signature` to supply a different detached
+signature. The helper checks the signature, image layout, and DFU device
+before download. It prints the CDC device path after the same USB port
 re-enumerates. Open it with Klipper's existing CDC console using the
 Klippy Python environment, for example:
 

@@ -17,9 +17,28 @@ TARGETS = {
     'stm32h743': (0x24000000, 0x24080000, 0x0101),
 }
 DEFAULT_MCU = 'stm32f407'
+DEFAULT_OUT = Path(__file__).resolve().parents[1] / 'out'
 BLOCK_SIZE = 64
 DNLOAD, GETSTATUS, CLRSTATUS, ABORT = 1, 3, 4, 6
 IDLE, DNLOAD_IDLE, MANIFEST_WAIT_RESET, ERROR = 2, 5, 8, 10
+
+
+def discover_image(out_dir, mcu):
+    targets = (mcu,) if mcu else TARGETS
+    matches = []
+    for path in sorted(out_dir.glob('app_fw_image_*.bin')):
+        if path.is_file():
+            for target in targets:
+                stem = 'app_fw_image_' + target
+                if path.stem == stem or path.stem.startswith(stem + '_'):
+                    matches.append((path, target))
+    if not matches:
+        raise ValueError('No %s application image in %s'
+                         % (mcu or 'supported STM32', out_dir))
+    if len(matches) > 1:
+        raise ValueError('Multiple application images in %s. Specify --mcu '
+                         'or pass an image explicitly.' % out_dir)
+    return matches[0]
 
 
 def read_image(path, signature, public_key, mcu):
@@ -118,13 +137,18 @@ def wait_cdc(port, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('image', type=Path)
-    parser.add_argument('--signature', type=Path, required=True)
+    parser.add_argument('image', type=Path, nargs='?',
+                        help='application binary (default: discover in out/)')
+    parser.add_argument('--out-dir', type=Path, default=DEFAULT_OUT,
+                        help='directory to search when image is omitted')
+    parser.add_argument('--signature', type=Path,
+                        help='detached signature (default: image with .sig)')
     parser.add_argument('--public-key', type=Path, required=True)
     parser.add_argument('--port', required=True,
                         help='Linux USB path, e.g. 1-2.3')
-    parser.add_argument('--mcu', choices=TARGETS, default=DEFAULT_MCU,
-                        help='MCU to boot (default %(default)s)')
+    parser.add_argument('--mcu', choices=TARGETS,
+                        help='MCU to boot (default: discovered MCU, or '
+                             'stm32f407 for an explicit image)')
     parser.add_argument('--vid', type=lambda s: int(s, 0), default=0x1d50)
     parser.add_argument('--pid', type=lambda s: int(s, 0), default=0x614e)
     args = parser.parse_args()
@@ -132,16 +156,25 @@ def main():
         parser.error('--port must be a physical USB path such as 1-2.3')
 
     try:
+        if args.image is None:
+            image_path, mcu = discover_image(args.out_dir, args.mcu)
+        else:
+            image_path, mcu = args.image, args.mcu or DEFAULT_MCU
+        signature = args.signature or image_path.with_suffix('.sig')
+        header, image = read_image(image_path, signature,
+                                   args.public_key, mcu)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, 'USB RAM boot failed: %s\n' % exc)
+
+    try:
         import usb.core
         import usb.util
     except ImportError:
         parser.exit(1, 'PyUSB is required for USB RAM boot\n')
     try:
-        header, image = read_image(args.image, args.signature,
-                                   args.public_key, args.mcu)
         devices = usb.core.find(find_all=True, idVendor=args.vid,
                                 idProduct=args.pid)
-        device = find_dfu(devices, args.port, args.mcu)
+        device = find_dfu(devices, args.port, mcu)
         try:
             usb.util.claim_interface(device, 0)
             download(device, header, image)
@@ -153,7 +186,7 @@ def main():
                 if exc.errno != errno.ENODEV:
                     raise
         print(wait_cdc(args.port, 10))
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError) as exc:
         parser.exit(1, 'USB RAM boot failed: %s\n' % exc)
 
 

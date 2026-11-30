@@ -364,6 +364,13 @@ choice
     config STM32_USB_RAM_LOADER
         bool "USB RAM boot stage-1 loader" if HAVE_STM32_USB_RAM_BOOT
 endchoice
+config STM32_USB_DYNAMIC_LOADING
+    bool "Dynamic loading over USB"
+    depends on LOW_LEVEL_OPTIONS && HAVE_STM32_USB_RAM_BOOT && STM32_USB_RAM_APP
+    help
+        Name the SRAM application binary app_fw_image_<mcu>.bin so the
+        USB RAM boot utility can discover it in the output directory.
+
 config FLASH_APPLICATION_ADDRESS
     hex
     default 0x8000800 if STM32_FLASH_START_800

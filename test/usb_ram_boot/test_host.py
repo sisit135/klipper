@@ -35,6 +35,25 @@ class DfuDevice:
 
 
 class HostTests(unittest.TestCase):
+    def test_discovery_matches_mcu_and_rejects_ambiguity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            (out / 'klipper.bin').touch()
+            (out / 'app_fw_image_stm32f407.sig').touch()
+            (out / 'app_fw_image_stm32f446.bin').touch()
+            (out / 'app_fw_image_stm32f407_ignored.bin').mkdir()
+            with self.assertRaisesRegex(ValueError, 'No supported STM32'):
+                boot.discover_image(out, None)
+            h7 = out / 'app_fw_image_stm32h743.bin'
+            h7.touch()
+            self.assertEqual(boot.discover_image(out, None), (h7, 'stm32h743'))
+            f4 = out / 'app_fw_image_stm32f407_test.bin'
+            f4.touch()
+            self.assertEqual(boot.discover_image(out, 'stm32f407'),
+                             (f4, 'stm32f407'))
+            with self.assertRaisesRegex(ValueError, 'Multiple'):
+                boot.discover_image(out, None)
+
     def test_signed_image_and_tampering(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

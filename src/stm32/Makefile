@@ -102,9 +102,14 @@ src-$(CONFIG_MACH_STM32H743) += stm32/stm32h7.c stm32/stm32h7_gpio.c \
 endif
 
 # Binary output file rules
-target-y += $(OUT)klipper.bin
+ifeq ($(CONFIG_STM32_USB_DYNAMIC_LOADING),y)
+firmware-bin := $(OUT)app_fw_image_$(patsubst %xx,%,$(MCU)).bin
+else
+firmware-bin := $(OUT)klipper.bin
+endif
+target-y += $(firmware-bin)
 
-$(OUT)klipper.bin: $(OUT)klipper.elf
+$(firmware-bin): $(OUT)klipper.elf
 	@echo "  Creating bin file $@"
 	$(Q)$(OBJCOPY) -O binary $< $@
 
