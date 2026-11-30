@@ -370,6 +370,7 @@ config STM32_USB_DYNAMIC_LOADING
     help
         Name the SRAM application binary app_fw_image_<mcu>.bin so the
         USB RAM boot utility can discover it in the output directory.
+        The flash target builds and programs the stage-1 loader.
 
 config FLASH_APPLICATION_ADDRESS
     hex

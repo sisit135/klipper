@@ -43,11 +43,24 @@ options** and select **Dynamic loading over USB**. This names the binary
 `app_fw_image_<mcu>.bin`. The supplied application configs enable it.
 Use separate output directories when switching build modes.
 
-Back up the board's original Flash contents before provisioning. Use an
-SWD programmer to program and verify only `$build_dir/loader/klipper.bin`
-at `0x08000000`. The stage-1 binary replaces the boot sector. Keep SWD
-access for recovery. The standard Klipper flash targets reject both of
-these configurations to prevent accidental use of a Flash workflow.
+Back up the board's original Flash contents before provisioning. Put the
+board in STM32 ROM DFU mode using its BOOT0 and reset procedure. From the
+dynamic application configuration, run:
+
+```bash
+make KCONFIG_CONFIG="$build_dir/app.config" OUT="$build_dir/app/" \
+    flash FLASH_DEVICE=0483:df11
+```
+
+With the standard `.config` and `out/` paths, use
+`make flash FLASH_DEVICE=0483:df11`. This derives the stage-1 configuration
+from the app, builds it under `out/usb-ram-loader/`, and programs only
+that binary at `0x08000000`. The stage-1 configuration also supports
+`make flash FLASH_DEVICE=0483:df11` directly.
+
+The stage-1 binary replaces the boot sector. For SWD provisioning or
+recovery, program and verify only the loader's `klipper.bin` at
+`0x08000000`. Load the SRAM application using the Pi utility below.
 
 ## Sign, download, and connect
 

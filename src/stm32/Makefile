@@ -118,7 +118,45 @@ lib/hidflash/hid-flash:
 	@echo "  Building hid-flash"
 	$(Q)make -C lib/hidflash
 
-ifneq ($(filter y,$(CONFIG_STM32_USB_RAM_APP) $(CONFIG_STM32_USB_RAM_LOADER)),)
+ifeq ($(CONFIG_STM32_USB_DYNAMIC_LOADING),y)
+# Derive the loader from the app config to keep the MCU, clock and USB IDs.
+usb-ram-loader-out := $(OUT)usb-ram-loader/
+usb-ram-loader-config := $(usb-ram-loader-out)config
+usb-ram-flash-bin := $(usb-ram-loader-out)klipper.bin
+
+.PHONY: usb-ram-loader
+usb-ram-loader:
+	$(Q)mkdir -p "$(usb-ram-loader-out)"
+	$(Q)PYTHONPATH=lib/kconfiglib $(PYTHON) -c 'import kconfiglib, sys; \
+	    kconfig = kconfiglib.Kconfig("src/Kconfig"); \
+	    kconfig.load_config(sys.argv[1]); \
+	    loader = kconfig.syms["STM32_USB_RAM_LOADER"]; loader.set_value("y"); \
+	    loader.str_value == "y" or sys.exit("Unable to select the USB RAM loader"); \
+	    kconfig.write_config(sys.argv[2], save_old=False)' \
+	    "$(KCONFIG_CONFIG)" "$(usb-ram-loader-config)"
+	$(Q)$(MAKE) OUT="$(usb-ram-loader-out)" KCONFIG_CONFIG="$(usb-ram-loader-config)" "$(usb-ram-flash-bin)"
+
+flash: usb-ram-loader
+endif
+
+ifeq ($(CONFIG_STM32_USB_RAM_LOADER),y)
+usb-ram-flash-bin := $(firmware-bin)
+flash: $(usb-ram-flash-bin)
+endif
+
+ifneq ($(usb-ram-flash-bin),)
+flash:
+	$(Q)case "$(FLASH_DEVICE)" in \
+	    0483:[dD][fF]11) ;; \
+	    *) echo "Enter STM32 ROM DFU mode and set FLASH_DEVICE=0483:df11" >&2; exit 1 ;; \
+	esac
+	@echo "  Flashing stage-1 loader $(usb-ram-flash-bin) to $(FLASH_DEVICE)"
+	$(Q)$(PYTHON) ./scripts/flash_usb.py -t $(CONFIG_MCU) -d "$(FLASH_DEVICE)" -s "$(CONFIG_FLASH_BOOT_ADDRESS)" $(if $(NOSUDO),--no-sudo) "$(usb-ram-flash-bin)"
+
+serialflash:
+	@echo "Use make flash with the STM32 in ROM DFU mode" >&2
+	@false
+else ifeq ($(CONFIG_STM32_USB_RAM_APP),y)
 flash serialflash:
 	@echo "Use the USB RAM boot instructions for this build" >&2
 	@false
