@@ -137,8 +137,9 @@ Klippy probes for the stage-1 DFU interface on the configured port before
 opening the serial connection. If it matches, Klippy verifies the signed
 image from `out/`, downloads it to SRAM, and waits for the configured
 serial path to resolve to the new CDC device. If no matching DFU loader
-appears, Klippy attempts the normal serial connection. A matching loader
-with an invalid or missing image produces a startup error. Use
+appears, Klippy attempts the normal serial connection and checks for DFU
+again before each serial retry. A matching loader with an invalid or
+missing image produces a startup error. Use
 `usb_ram_boot_out_dir`, `usb_ram_boot_vid`, and `usb_ram_boot_pid` for
 nondefault paths or USB IDs.
 

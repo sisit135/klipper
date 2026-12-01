@@ -886,10 +886,10 @@ class MCUConnectHelper:
         dfile.close()
         self._serial.connect_file(outfile, dict_data)
         self._clocksync.connect_file(self._serial)
-    def _load_usb_ram_app(self):
+    def _load_usb_ram_app(self, wait_for_dfu=0):
         args = self._usb_ram_boot
-        if not os.path.exists(self._serialport):
-            args = args + ['--wait-for-dfu', '5']
+        if wait_for_dfu and not os.path.exists(self._serialport):
+            args = args + ['--wait-for-dfu', str(wait_for_dfu)]
         deadline = self._reactor.monotonic() + 180.
         with tempfile.TemporaryFile() as output:
             try:
@@ -928,7 +928,7 @@ class MCUConnectHelper:
                         % (self._name, result, self._serialport))
     def _attach(self):
         if self._usb_ram_boot is not None:
-            self._load_usb_ram_app()
+            self._load_usb_ram_app(wait_for_dfu=5)
         self._restart_helper.check_restart_on_attach()
         try:
             if self._canbus_iface is not None:
@@ -938,7 +938,11 @@ class MCUConnectHelper:
                                             self._canbus_iface)
             elif self._baud:
                 rts = self._restart_helper.lookup_attach_uart_rts()
-                self._serial.connect_uart(self._serialport, self._baud, rts)
+                retry_callback = None
+                if self._usb_ram_boot is not None:
+                    retry_callback = self._load_usb_ram_app
+                self._serial.connect_uart(self._serialport, self._baud, rts,
+                                          retry_callback=retry_callback)
             else:
                 self._serial.connect_pipe(self._serialport)
             self._clocksync.connect(self._serial)

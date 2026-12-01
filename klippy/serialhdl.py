@@ -183,13 +183,17 @@ class SerialReader:
             ret = self._start_session(serial_dev)
             if ret:
                 break
-    def connect_uart(self, serialport, baud, rts=True):
+    def connect_uart(self, serialport, baud, rts=True, retry_callback=None):
         # Initial connection
         logging.info("%sStarting serial connect", self.warn_prefix)
         start_time = self.reactor.monotonic()
+        retry = False
         while 1:
             if self.reactor.monotonic() > start_time + 90.:
                 self._error("Unable to connect")
+            if retry and retry_callback is not None:
+                retry_callback()
+            retry = True
             try:
                 serial_dev = serial.Serial(baudrate=baud, timeout=0,
                                            exclusive=True)
